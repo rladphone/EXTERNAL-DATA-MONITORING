@@ -1,4 +1,4 @@
-# AI A → AI B 인수인계 문서
+# AI B 인수인계 문서
 
 ## 1. 목표
 Open-Meteo 날씨 API 응답을 검증하고, 정상 응답만 화면과 localStorage에 저장하도록 개선한다.
