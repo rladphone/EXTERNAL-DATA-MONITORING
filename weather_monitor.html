@@ -207,16 +207,21 @@ function render(data, fetchedAt){
   document.getElementById("rawJson").textContent=JSON.stringify(data,null,2);
 }
 
-function saveLastGood(record){
+function saveLastGood(record, storage=localStorage){
+  if(!record || typeof record.fetchedAt !== "string" || typeof record.sourceUrl !== "string") {
+    throw new Error("저장할 데이터의 필수 항목이 없습니다.");
+  }
+  const errors=validateWeatherData(record.data);
+  if(errors.length) throw new Error("검증되지 않은 데이터는 저장할 수 없습니다: "+errors.join(" "));
   try {
-    localStorage.setItem(STORAGE_KEY,JSON.stringify(record));
+    storage.setItem(STORAGE_KEY,JSON.stringify(record));
     return true;
   } catch(error) {
     throw new Error("브라우저 저장소에 데이터를 저장하지 못했습니다: "+error.message);
   }
 }
-function readLastGood(){
-  const saved=localStorage.getItem(STORAGE_KEY);
+function readLastGood(storage=localStorage){
+  const saved=storage.getItem(STORAGE_KEY);
   if(!saved) return null;
   let record;
   try { record=JSON.parse(saved); }
@@ -230,19 +235,26 @@ function readLastGood(){
   return record;
 }
 
-async function loadWeather(){
+async function parseApiResponse(rawText){
+  let data;
+  try { data=JSON.parse(rawText); }
+  catch(error) { throw new Error("서버 응답이 올바른 JSON 형식이 아닙니다."); }
+  if(data && data.error) throw new Error(data.reason || "API가 오류를 반환했습니다.");
+  const errors=validateWeatherData(data);
+  if(errors.length) throw new Error("응답 데이터 검증 실패: "+errors.join(" "));
+  return data;
+}
+function assertSuccessfulHttpStatus(status){
+  if(status < 200 || status >= 300) throw new Error("HTTP "+status);
+}
+function loadWeather(){
   const btn=document.getElementById("refreshBtn");
   btn.disabled=true; btn.textContent="조회 중...";
   try{
     const url=makeApiUrl();
     const response=await fetch(url,{cache:"no-store"});
-    if(!response.ok) throw new Error("HTTP "+response.status);
-    let data;
-    try { data=await response.json(); }
-    catch(error) { throw new Error("서버 응답이 올바른 JSON 형식이 아닙니다."); }
-    if(data.error) throw new Error(data.reason || "API가 오류를 반환했습니다.");
-    const validationErrors=validateWeatherData(data);
-    if(validationErrors.length) throw new Error("응답 데이터 검증 실패: "+validationErrors.join(" "));
+    assertSuccessfulHttpStatus(response.status);
+    const data=parseApiResponse(await response.text());
     const fetchedAt=new Date().toLocaleString("ko-KR",{timeZone:"Asia/Seoul",hour12:false});
     const record={data,fetchedAt,sourceUrl:url};
     // 검증과 저장이 모두 성공한 경우에만 화면의 정상 데이터를 갱신합니다.
@@ -309,10 +321,10 @@ function runValidationTests(){
     ["기온 데이터 누락",data=>{delete data.current.temperature_2m;return validateWeatherData(data).some(e=>e.includes("temperature_2m"));}],
     ["습도 데이터 누락",data=>{delete data.current.relative_humidity_2m;return validateWeatherData(data).some(e=>e.includes("relative_humidity_2m"));}],
     ["예보 배열 길이 불일치",data=>{data.daily.weather_code.pop();return validateWeatherData(data).length>0;}],
-    ["API 오류 응답",data=>{data.error=true;return Boolean(data.error);}],
-    ["잘못된 JSON 응답",()=>{try{JSON.parse("{invalid");return false;}catch(e){return true;}}],
-    ["기존 정상 데이터 보호",()=>{const previous={marker:"previous"};const next=null;return next===null && previous.marker==="previous";}],
-    ["새로고침 후 데이터 복원 구조",data=>{const record={data,fetchedAt:"2026-12-14 10:00",sourceUrl:makeApiUrl()};return validateWeatherData(record.data).length===0 && Boolean(record.fetchedAt && record.sourceUrl);}]
+    ["API 오류 응답",data=>{data.error=true;try{parseApiResponse(JSON.stringify(data));return false;}catch(e){return e.message.includes("API가 오류");}}],
+    ["잘못된 JSON 응답",()=>{try{parseApiResponse("{invalid");return false;}catch(e){return e.message.includes("JSON");}}],
+    ["기존 정상 데이터 보호",data=>{const store={value:"previous"};const fake={setItem:(key,value)=>{store.value=value;}};try{saveLastGood({data:{bad:true},fetchedAt:"now",sourceUrl:"test"},fake);}catch(e){}return store.value==="previous";}],
+    ["새로고침 후 데이터 복원",data=>{const record={data,fetchedAt:"2026-12-14 10:00",sourceUrl:makeApiUrl()};const fake={getItem:()=>JSON.stringify(record)};return readLastGood(fake).fetchedAt===record.fetchedAt;}]
   ];
   const results=cases.map(([name,test])=>{try{return {name,pass:Boolean(test(JSON.parse(JSON.stringify(base))))};}catch(error){return {name,pass:false,error:error.message};}});
   console.table(results);
