@@ -14,6 +14,10 @@ h1{font-size:30px;margin:8px 0}.sub{color:var(--muted);line-height:1.6;margin:0}
 .pill{border:1px solid #c8dddd;border-radius:30px;padding:9px 13px;color:var(--teal);font-size:12px;background:#eef7f6;white-space:nowrap}
 .panel{background:var(--white);border:1px solid var(--line);border-radius:18px;padding:22px;margin:16px 0;box-shadow:0 5px 20px #183b4508}
 .toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.location-control{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:18px}
+.location-control label{font-size:13px;font-weight:700;color:var(--ink)}
+.location-control select{min-width:190px;border:1px solid #bfd2d3;border-radius:10px;padding:10px 12px;background:#fff;color:var(--ink);font:inherit}
+.location-control select:focus{outline:3px solid #176b7030;border-color:var(--teal)}
 button{border:0;border-radius:10px;background:var(--teal);color:white;padding:11px 16px;font-weight:700;cursor:pointer}
 button:disabled{opacity:.55;cursor:wait}.meta{font-size:12px;color:var(--muted)}
 .status{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:700}
@@ -52,6 +56,20 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#12242d;color:#d8eeee
     </div>
     <button id="refreshBtn" onclick="loadWeather()">날씨 데이터 조회</button>
   </div>
+  <div class="location-control">
+    <label for="locationSelect">조회 지역 선택</label>
+    <select id="locationSelect" aria-label="날씨를 조회할 지역 선택">
+      <option value="seongnam">경기도 성남시</option>
+      <option value="seoul">서울특별시</option>
+      <option value="pyeongtaek">경기도 평택시</option>
+      <option value="busan">부산광역시</option>
+      <option value="daegu">대구광역시</option>
+      <option value="daejeon">대전광역시</option>
+      <option value="gwangju">광주광역시</option>
+      <option value="jeju">제주특별자치도 제주시</option>
+    </select>
+    <span class="meta" id="selectedLocation">현재 선택: 경기도 성남시</span>
+  </div>
   <div class="cards">
     <div class="metric"><small>현재 기온</small><div class="value" id="temperature">--</div><span class="unit">°C · 2m 높이</span></div>
     <div class="metric"><small>체감온도</small><div class="value" id="feelsLike">--</div><span class="unit">°C · 체감 기준</span></div>
@@ -65,7 +83,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#12242d;color:#d8eeee
   <table>
     <tbody>
       <tr><th>데이터 제공자</th><td>Open-Meteo</td></tr>
-      <tr><th>조회 지역</th><td>대한민국 경기도 성남시 (위도 37.4201, 경도 127.1262)</td></tr>
+      <tr><th>조회 지역</th><td id="locationInfo">대한민국 경기도 성남시 (위도 37.4201, 경도 127.1262)</td></tr>
       <tr><th>원본 데이터 시각</th><td id="sourceTime">--</td></tr>
       <tr><th>조회 시각</th><td id="fetchTime">--</td></tr>
       <tr><th>시간대</th><td>Asia/Seoul (KST)</td></tr>
@@ -109,11 +127,25 @@ const PARAMS = {
   timezone: "Asia/Seoul",
   forecast_days: 7
 };
+const LOCATIONS = {
+  seongnam: {name:"경기도 성남시", latitude:37.4201, longitude:127.1262},
+  seoul: {name:"서울특별시", latitude:37.5665, longitude:126.9780},
+  pyeongtaek: {name:"경기도 평택시", latitude:36.9921, longitude:127.1128},
+  busan: {name:"부산광역시", latitude:35.1796, longitude:129.0756},
+  daegu: {name:"대구광역시", latitude:35.8714, longitude:128.6014},
+  daejeon: {name:"대전광역시", latitude:36.3504, longitude:127.3845},
+  gwangju: {name:"광주광역시", latitude:35.1595, longitude:126.8526},
+  jeju: {name:"제주특별자치도 제주시", latitude:33.4996, longitude:126.5312}
+};
+let currentLocationId = "seongnam";
 let lastGoodResponse = null;
+let requestSequence = 0;
 
 function makeApiUrl(){
   const url = new URL(API_URL);
-  Object.entries(PARAMS).forEach(([key,value]) => url.searchParams.set(key,value));
+  const location = LOCATIONS[currentLocationId];
+  const params = {...PARAMS, latitude:location.latitude, longitude:location.longitude};
+  Object.entries(params).forEach(([key,value]) => url.searchParams.set(key,value));
   return url.toString();
 }
 function showStatus(message, isError=false){
@@ -136,6 +168,9 @@ function weatherLabel(code){
 }
 function render(data, fetchedAt){
   const c=data.current, u=data.current_units, d=data.daily, du=data.daily_units;
+  const location=LOCATIONS[currentLocationId];
+  document.getElementById("selectedLocation").textContent="현재 선택: "+location.name;
+  document.getElementById("locationInfo").textContent=`대한민국 ${location.name} (위도 ${location.latitude}, 경도 ${location.longitude})`;
   document.getElementById("temperature").textContent=formatNumber(c.temperature_2m);
   document.getElementById("feelsLike").textContent=formatNumber(c.apparent_temperature);
   document.getElementById("humidity").textContent=formatNumber(c.relative_humidity_2m,0);
@@ -153,18 +188,21 @@ function render(data, fetchedAt){
   document.getElementById("rawJson").textContent=JSON.stringify(data,null,2);
 }
 async function loadWeather(){
+  const requestId=++requestSequence;
   const btn=document.getElementById("refreshBtn");
   btn.disabled=true; btn.textContent="조회 중...";
   try{
     const url=makeApiUrl();
     const response=await fetch(url,{cache:"no-store"});
+    if(requestId!==requestSequence) return;
     if(!response.ok) throw new Error(`HTTP ${response.status}`);
     const data=await response.json();
+    if(requestId!==requestSequence) return;
     if(data.error || !data.current || !data.daily) throw new Error("응답 데이터 형식이 올바르지 않습니다.");
     const fetchedAt=new Date().toLocaleString("ko-KR",{timeZone:"Asia/Seoul",hour12:false});
     // 정상 응답만 저장하므로 실패 시 기존 정상 응답은 유지됩니다.
-    localStorage.setItem("weatherMonitorLastGood",JSON.stringify({data,fetchedAt,sourceUrl:url}));
-    lastGoodResponse={data,fetchedAt,sourceUrl:url};
+    localStorage.setItem("weatherMonitorLastGood",JSON.stringify({data,fetchedAt,sourceUrl:url,locationId:currentLocationId}));
+    lastGoodResponse={data,fetchedAt,sourceUrl:url,locationId:currentLocationId};
     render(data,fetchedAt);
     document.getElementById("sourceLink").href=url;
     document.getElementById("sourceLink").textContent=url;
@@ -172,6 +210,7 @@ async function loadWeather(){
     document.getElementById("downloadBtn").disabled=false;
     showStatus("정상 응답 수신");
   }catch(error){
+    if(requestId!==requestSequence) return;
     showStatus("조회 실패: "+error.message,true);
     document.getElementById("updatedAt").textContent="실패 시각: "+new Date().toLocaleString("ko-KR",{timeZone:"Asia/Seoul",hour12:false});
     // 실패해도 기존 정상 데이터 화면과 저장값은 변경하지 않습니다.
@@ -184,6 +223,10 @@ function restoreLastGood(){
     const saved=localStorage.getItem("weatherMonitorLastGood");
     if(!saved) return;
     lastGoodResponse=JSON.parse(saved);
+    if(lastGoodResponse.locationId && LOCATIONS[lastGoodResponse.locationId]){
+      currentLocationId=lastGoodResponse.locationId;
+      document.getElementById("locationSelect").value=currentLocationId;
+    }
     render(lastGoodResponse.data,lastGoodResponse.fetchedAt);
     document.getElementById("sourceLink").href=lastGoodResponse.sourceUrl;
     document.getElementById("sourceLink").textContent=lastGoodResponse.sourceUrl;
@@ -198,6 +241,14 @@ function downloadRaw(){
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob);
   a.download="weather-last-good-response.json"; a.click(); URL.revokeObjectURL(a.href);
 }
+document.getElementById("locationSelect").addEventListener("change",event=>{
+  const nextLocationId=event.target.value;
+  if(!LOCATIONS[nextLocationId]) return;
+  currentLocationId=nextLocationId;
+  document.getElementById("selectedLocation").textContent="현재 선택: "+LOCATIONS[currentLocationId].name;
+  showStatus("지역 변경 · 새 데이터 조회 중");
+  loadWeather();
+});
 restoreLastGood();
 loadWeather();
 </script>
